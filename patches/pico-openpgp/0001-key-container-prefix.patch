@@ -1,0 +1,23 @@
+diff --git a/src/openpgp/key_container.c b/src/openpgp/key_container.c
+index 0401561..3073c9e 100644
+--- a/src/openpgp/key_container.c
++++ b/src/openpgp/key_container.c
+@@ -21,12 +21,12 @@
+ #include "object_provider.h"
+ #include "openpgp.h"
+ 
+-#define OPENPGP_KEY_MANIFEST_SLOT_0_PREFIX 0xd0u
+-#define OPENPGP_KEY_MANIFEST_SLOT_1_PREFIX 0xd1u
+-#define OPENPGP_KEY_PRIVATE_SLOT_0_PREFIX 0xd2u
+-#define OPENPGP_KEY_PUBLIC_SLOT_0_PREFIX 0xd3u
+-#define OPENPGP_KEY_PRIVATE_SLOT_1_PREFIX 0xd4u
+-#define OPENPGP_KEY_PUBLIC_SLOT_1_PREFIX 0xd5u
++#define OPENPGP_KEY_MANIFEST_SLOT_0_PREFIX 0xa0u
++#define OPENPGP_KEY_MANIFEST_SLOT_1_PREFIX 0xa1u
++#define OPENPGP_KEY_PRIVATE_SLOT_0_PREFIX 0xa2u
++#define OPENPGP_KEY_PUBLIC_SLOT_0_PREFIX 0xa3u
++#define OPENPGP_KEY_PRIVATE_SLOT_1_PREFIX 0xa4u
++#define OPENPGP_KEY_PUBLIC_SLOT_1_PREFIX 0xa5u
+ #define OPENPGP_KEY_CONTAINER_COMMIT_TIMEOUT_MS 5000u
+ #define OPENPGP_KEY_CONTAINER_POLICY_ID 0x0500u
+ #define OPENPGP_KEY_CONTAINER_MARKER_SIZE 10u

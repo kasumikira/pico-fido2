@@ -1,0 +1,107 @@
+diff --git a/src/fs/phy.c b/src/fs/phy.c
+index 43b12d8..6583678 100644
+--- a/src/fs/phy.c
++++ b/src/fs/phy.c
+@@ -61,6 +61,14 @@ int phy_serialize_data(const phy_data_t *phy, byte_buffer_t *data) {
+         p += strlen(phy->usb_product);
+         *p++ = '\0';
+     }
++    if (phy->usb_manufacturer_present) {
++        size_t len = strlen(phy->usb_manufacturer);
++        *p++ = PHY_USB_MANUFACTURER;
++        *p++ = (uint8_t)(len + 1);
++        memcpy(p, phy->usb_manufacturer, len);
++        p += len;
++        *p++ = '\0';
++    }
+     if (phy->enabled_curves_present) {
+         *p++ = PHY_ENABLED_CURVES;
+         *p++ = 4;
+@@ -144,6 +152,20 @@ int phy_unserialize_data(const_byte_array_t data, phy_data_t *phy) {
+                     phy->usb_product_present = true;
+                 }
+                 break;
++            case PHY_USB_MANUFACTURER:
++                if (tlen > 0 && tlen <= sizeof(phy->usb_manufacturer)) {
++                    size_t copy_len = tlen;
++                    if (v[copy_len - 1] == '\0') {
++                        copy_len--;
++                    }
++                    if (copy_len >= sizeof(phy->usb_manufacturer)) {
++                        copy_len = sizeof(phy->usb_manufacturer) - 1;
++                    }
++                    memset(phy->usb_manufacturer, 0, sizeof(phy->usb_manufacturer));
++                    memcpy(phy->usb_manufacturer, v, copy_len);
++                    phy->usb_manufacturer_present = (copy_len > 0);
++                }
++                break;
+             case PHY_ENABLED_CURVES:
+                 if (tlen == 4) {
+                     phy->enabled_curves = get_uint32_be(v);
+diff --git a/src/fs/phy.h b/src/fs/phy.h
+index dc0f839..5b52169 100644
+--- a/src/fs/phy.h
++++ b/src/fs/phy.h
+@@ -31,6 +31,7 @@
+ #define PHY_ENABLED_CURVES 0xA
+ #define PHY_ENABLED_USB_ITF 0xB
+ #define PHY_LED_DRIVER  0xC
++#define PHY_USB_MANUFACTURER 0xF
+ 
+ #define PHY_OPT_WCID    0x1
+ #define PHY_OPT_DIMM    0x2
+@@ -91,6 +92,7 @@ typedef struct phy_data {
+     uint32_t enabled_curves;
+ 
+     char usb_product[32];
++    char usb_manufacturer[33];
+ 
+     uint16_t opts;
+ 
+@@ -106,6 +108,7 @@ typedef struct phy_data {
+     bool led_brightness_present;
+     bool up_btn_present;
+     bool usb_product_present;
++    bool usb_manufacturer_present;
+     bool enabled_curves_present;
+     bool enabled_usb_itf_present;
+     bool led_driver_present;
+@@ -113,7 +116,7 @@ typedef struct phy_data {
+ 
+ }) phy_data_t;
+ 
+-#define PHY_MAX_SIZE    ((2+4)+(2+4)+(2+32)+(2+2)+(2+1)+(2+1)+(2+1)+(2+1)+(2+2))
++#define PHY_MAX_SIZE    ((2+4)+(2+4)+(2+32)+(2+33)+(2+2)+(2+1)+(2+1)+(2+1)+(2+1)+(2+2))
+ 
+ #ifndef ENABLE_EMULATION
+ extern int phy_serialize_data(const phy_data_t *phy, byte_buffer_t *data);
+diff --git a/src/main.c b/src/main.c
+index 7a910ac..3eda300 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -197,6 +197,9 @@ int main(void) {
+     gpio_pulldown_dis(BOOT_PIN);
+ 
+     tusb_cfg.string_descriptor[3] = pico_serial_str;
++    if (phy_data.usb_manufacturer_present) {
++        tusb_cfg.string_descriptor[1] = phy_data.usb_manufacturer;
++    }
+     if (phy_data.usb_product_present) {
+         tusb_cfg.string_descriptor[2] = phy_data.usb_product;
+     }
+diff --git a/src/usb/usb_descriptors.c b/src/usb/usb_descriptors.c
+index b6b8c61..a392e7f 100644
+--- a/src/usb/usb_descriptors.c
++++ b/src/usb/usb_descriptors.c
+@@ -399,6 +399,11 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
+                 str = phy_data.usb_product;
+             }
+         }
++        else if (index == 1) {
++            if (phy_data.usb_manufacturer_present) {
++                str = phy_data.usb_manufacturer;
++            }
++        }
+         else if (index >= 6 && string_desc_itf[index - 6] != NULL) {
+             str = string_desc_itf[index - 6];
+         }

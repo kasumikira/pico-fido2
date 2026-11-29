@@ -1,0 +1,6 @@
+[submodule "pico-fido"]
+	path = pico-fido
+	url = https://github.com/polhenarejos/pico-fido
+[submodule "pico-openpgp"]
+	path = pico-openpgp
+	url = https://github.com/polhenarejos/pico-openpgp
