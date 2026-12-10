@@ -72,6 +72,18 @@ set(USB_ITF_CCID 1)
 set(USB_ITF_WCID 1)
 set(ENABLE_LIBCVC 1)
 
+# WebUSB landing page advertised in the USB BOS descriptor (iLandingPage).
+# When enabled, Chromium-based browsers (Chrome/Edge) pop a "Go to <url>"
+# system notification every time the device is plugged in. Disabled by default.
+option(ENABLE_WEBUSB_LANDING_PAGE "Advertise a WebUSB landing page URL (browsers notify on every plug-in)" OFF)
+if(ENABLE_WEBUSB_LANDING_PAGE)
+    set(WEBUSB_LANDING_PAGE_INDEX 1)
+    message(STATUS "WebUSB landing page: \t\t enabled")
+else()
+    set(WEBUSB_LANDING_PAGE_INDEX 0)
+    message(STATUS "WebUSB landing page: \t\t disabled")
+endif()
+
 include(cmake/apply_patches.cmake)
 
 set(_ORIG_SDK_SRC "${CMAKE_CURRENT_LIST_DIR}/pico-fido/pico-keys-sdk/src")
@@ -156,6 +168,9 @@ endif()
 if(ENABLE_ADMINLESS_MODE)
     set_property(SOURCE ${OPENPGP_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS ENABLE_ADMINLESS_MODE=1)
 endif()
+set_property(SOURCE ${PATCHED_SDK_SRC}/usb/usb_descriptors.c APPEND PROPERTY
+    COMPILE_DEFINITIONS WEBUSB_LANDING_PAGE_INDEX=${WEBUSB_LANDING_PAGE_INDEX}
+)
 
 target_sources(pico-fido2 PRIVATE
     ${PICOKEYS_SOURCES}

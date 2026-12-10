@@ -1,0 +1,27 @@
+--- a/src/usb/usb_descriptors.c
++++ b/src/usb/usb_descriptors.c
+@@ -219,6 +219,13 @@
+ 
+ #ifdef USB_ITF_WCID
+ 
++#ifndef WEBUSB_LANDING_PAGE_INDEX
++// 0 = do not advertise a WebUSB landing page. Browsers (Chrome/Edge) show a
++// "Go to <url>" system notification on every plug-in otherwise.
++// Overridden at build time by the ENABLE_WEBUSB_LANDING_PAGE CMake option.
++#define WEBUSB_LANDING_PAGE_INDEX 0
++#endif
++
+ #define BOS_TOTAL_LEN     (TUD_BOS_DESC_LEN + TUD_BOS_WEBUSB_DESC_LEN + TUD_BOS_MICROSOFT_OS_DESC_LEN)
+ #ifdef USB_ITF_LWIP
+ #define MS_OS_20_DESC_LEN  0xCE
+@@ -327,8 +334,8 @@
+ uint8_t const desc_bos[] = {
+     // total length, number of device caps
+     TUD_BOS_DESCRIPTOR(BOS_TOTAL_LEN, 2),
+-    // Vendor Code, iLandingPage
+-    TUD_BOS_WEBUSB_DESCRIPTOR(VENDOR_REQUEST_WEBUSB, 1),
++    // Vendor Code, iLandingPage (0 = no landing page)
++    TUD_BOS_WEBUSB_DESCRIPTOR(VENDOR_REQUEST_WEBUSB, WEBUSB_LANDING_PAGE_INDEX),
+     // Microsoft OS 2.0 descriptor
+     TUD_BOS_MS_OS_20_DESCRIPTOR(MS_OS_20_DESC_LEN, VENDOR_REQUEST_MICROSOFT)
+ };
