@@ -1,0 +1,41 @@
+name: Build Pico 2 firmware
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Install Arm toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+
+      - name: Fetch Pico SDK
+        uses: actions/checkout@v6
+        with:
+          repository: raspberrypi/pico-sdk
+          ref: 2.3.1
+          path: pico-sdk
+          submodules: true
+
+      - name: Build Release firmware
+        run: |
+          cmake -S . -B build -DPICO_SDK_PATH="$GITHUB_WORKSPACE/pico-sdk" -DPICO_BOARD=pico2 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: pico-fido2-pico2
+          path: build/pico-fido2.uf2
+          if-no-files-found: error
