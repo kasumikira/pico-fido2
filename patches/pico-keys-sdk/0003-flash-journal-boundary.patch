@@ -1,0 +1,114 @@
+--- a/src/fs/file.h
++++ b/src/fs/file.h
+@@ -132,7 +132,7 @@
+ extern bool file_authenticate_action(const file_t *ef, uint8_t op);
+ extern void file_process_fci(const file_t *pe, int fmd);
+ extern void file_scan_flash(void);
+-extern void file_initialize_flash(bool);
++extern bool file_initialize_flash(bool);
+ 
+ extern file_entry_t file_entries[];
+ 
+--- a/src/fs/file.c
++++ b/src/fs/file.c
+@@ -309,11 +309,19 @@
+     return false;
+ }
+ 
+-void file_initialize_flash(bool hard) {
++extern uintptr_t last_base;
++extern uint32_t num_files;
++
++bool file_initialize_flash(bool hard) {
+     if (hard) {
+         const uint8_t empty[8] = { 0 };
+-        flash_program_block(end_data_pool, CONST_BYTE_ARRAY(empty, sizeof(empty)));
+-        flash_commit();
++        // Discard the old index only after the empty root is durable.
++        if (flash_program_block(end_data_pool, CONST_BYTE_ARRAY(empty, sizeof(empty))) != PICOKEYS_OK ||
++            !flash_commit_sync(5000u)) {
++            return false;
++        }
++        last_base = end_data_pool;
++        num_files = 0;
+     }
+     for (file_entry_t *f = file_entries; f != file_last; f++) {
+         if ((f->type & FILE_DATA_FLASH) == FILE_DATA_FLASH) {
+@@ -322,10 +330,9 @@
+     }
+     memset(dynamic_file, 0, sizeof(dynamic_file));
+     dynamic_files = 0;
+-}
+-
+-extern uintptr_t last_base;
+-extern uint32_t num_files;
++    return true;
++}
++
+ static void scan_region_internal(bool persistent, bool allow_force_restore) {
+     uintptr_t endp = end_data_pool, startp = start_data_pool;
+     if (persistent) {
+--- a/src/fs/flash.c
++++ b/src/fs/flash.c
+@@ -215,9 +215,6 @@
+     if (new_addr == 0x0) {
+         return PICOKEYS_ERR_NO_MEMORY;
+     }
+-    if (new_addr < last_base) {
+-        last_base = new_addr;
+-    }
+ 
+     file_t new_file = {
+         .data = (uint8_t *)new_addr + 2 * sizeof(uintptr_t) + sizeof(uint16_t),
+--- a/src/fs/low_flash.c
++++ b/src/fs/low_flash.c
+@@ -107,6 +107,7 @@
+ void low_flash_commit(void);
+ bool low_flash_commit_sync(uint32_t timeout_ms);
+ extern uintptr_t last_base;
++static int program_block(uintptr_t addr, const_byte_array_t data, bool journal);
+ 
+ #if defined(PICO_PLATFORM) || defined(ESP_PLATFORM)
+ static uint8_t data_page[FLASH_PAGE_SIZE];
+@@ -533,7 +534,7 @@
+     entry->magic = JOURNAL_MAGIC;
+     entry->status = JOURNAL_STATUS_DONE;
+     entry->target_addr[0] = FLASH_SECTOR(end_data_pool);
+-    flash_program_block(journal_sector, CONST_BYTE_ARRAY(journal_data, sizeof(journal_data)));
++    program_block(journal_sector, CONST_BYTE_ARRAY(journal_data, sizeof(journal_data)), true);
+     last_journal_sector = journal_sector;
+     journal_slot = 1;
+ #endif
+@@ -694,7 +695,8 @@
+     return NULL;
+ }
+ 
+-int flash_program_block(uintptr_t addr, const_byte_array_t data) {
++static int program_block(uintptr_t addr, const_byte_array_t data, bool journal) {
++
+     if (!data.data || data.len == 0) {
+         return PICOKEYS_ERR_NULL_PARAM;
+     }
+@@ -707,6 +709,11 @@
+         mutex_enter_blocking(&mtx_flash);
+         p = find_free_page(addr);
+         if (p) {
++            // find_free_page needs the old boundary to initialize new sectors.
++            // Publish the new boundary before core 0 can flush this page.
++            if (!journal && addr >= start_data_pool && addr < last_base) {
++                last_base = addr;
++            }
+             memcpy(&p->page[page_offset], data.data, chunk);
+             mutex_exit(&mtx_flash);
+             addr += chunk;
+@@ -723,6 +730,10 @@
+         }
+     }
+     return PICOKEYS_OK;
++}
++
++int flash_program_block(uintptr_t addr, const_byte_array_t data) {
++    return program_block(addr, data, false);
+ }
+ 
+ int flash_program_halfword(uintptr_t addr, uint16_t data) {

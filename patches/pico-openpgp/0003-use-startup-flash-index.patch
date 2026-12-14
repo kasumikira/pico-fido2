@@ -1,0 +1,44 @@
+--- a/src/openpgp/openpgp.c
++++ b/src/openpgp/openpgp.c
+@@ -347,7 +347,6 @@
+ }
+ 
+ void scan_files_openpgp(void) {
+-    file_scan_flash();
+     file_t *ef;
+     if ((ef = file_search_by_fid(EF_FULL_AID, NULL, SPECIFY_ANY))) {
+         ef->data = openpgp_aid_full;
+--- a/src/openpgp/piv.c
++++ b/src/openpgp/piv.c
+@@ -231,7 +231,6 @@
+ }
+ 
+ static void scan_files_piv(void) {
+-    file_scan_flash();
+     file_t *ef = file_search_by_fid(EF_PIV_KEY_CARDMGM, NULL, SPECIFY_EF);
+     if ((ef = file_search_by_fid(EF_PW_PRIV, NULL, SPECIFY_ANY))) {
+         if (file_get_size(ef) == 0) {
+--- a/src/openpgp/cmd_terminate_df.c
++++ b/src/openpgp/cmd_terminate_df.c
+@@ -109,7 +109,6 @@
+     }
+ 
+     flash_commit();
+-    file_initialize_flash(false);
+     scan_files_openpgp();
+     has_pw1 = false;
+     has_pw2 = false;
+--- a/src/piv/cmd_reset.c
++++ b/src/piv/cmd_reset.c
+@@ -32,8 +32,9 @@
+     if (retPIN != 0 || retPUK != 0) {
+         return SW_INCORRECT_PARAMS();
+     }
+-    file_initialize_flash(true);
+-    flash_commit();
++    if (!file_initialize_flash(true)) {
++        return SW_MEMORY_FAILURE();
++    }
+     init_piv();
+     return SW_OK();
+ }
