@@ -21,8 +21,8 @@ endif()
 
 add_executable(pico-fido2)
 
-include(pico-fido/pico-keys-sdk/cmake/options.cmake)
-include(pico-fido/pico-keys-sdk/cmake/version.cmake)
+include(pico-keys-sdk/cmake/options.cmake)
+include(pico-keys-sdk/cmake/version.cmake)
 
 option(ENABLE_POWER_ON_RESET "Enable/disable power cycle on reset" ON)
 configure_bool_option(
@@ -86,7 +86,7 @@ endif()
 
 include(cmake/apply_patches.cmake)
 
-set(_ORIG_SDK_SRC "${CMAKE_CURRENT_LIST_DIR}/pico-fido/pico-keys-sdk/src")
+set(_ORIG_SDK_SRC "${CMAKE_CURRENT_LIST_DIR}/pico-keys-sdk/src")
 prepare_patched_src_tree(
     pico-keys-sdk
     "${_ORIG_SDK_SRC}"
@@ -100,7 +100,7 @@ prepare_patched_src_tree(
     PATCHED_OPENPGP_SRC
 )
 
-include(pico-fido/pico-keys-sdk/picokeys_sdk_import.cmake)
+include(pico-keys-sdk/picokeys_sdk_import.cmake)
 string(REPLACE "${_ORIG_SDK_SRC}" "${PATCHED_SDK_SRC}" PICOKEYS_SOURCES "${PICOKEYS_SOURCES}")
 
 get_target_property(_sdk_srcs picokeys_sdk INTERFACE_SOURCES)

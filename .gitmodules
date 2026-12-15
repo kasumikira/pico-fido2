@@ -4,3 +4,6 @@
 [submodule "pico-openpgp"]
 	path = pico-openpgp
 	url = https://github.com/polhenarejos/pico-openpgp
+[submodule "pico-keys-sdk"]
+	path = pico-keys-sdk
+	url = https://github.com/polhenarejos/pico-keys-sdk
