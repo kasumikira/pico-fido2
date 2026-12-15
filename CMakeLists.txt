@@ -71,6 +71,9 @@ set(USB_ITF_HID 1)
 set(USB_ITF_CCID 1)
 set(USB_ITF_WCID 1)
 set(ENABLE_LIBCVC 1)
+set(ENABLE_PQC ON)
+set(ENABLE_EDDSA ON)
+add_compile_definitions(USB_BUFFER_SIZE=8192)
 
 # WebUSB landing page advertised in the USB BOS descriptor (iLandingPage).
 # When enabled, Chromium-based browsers (Chrome/Edge) pop a "Go to <url>"
@@ -85,6 +88,13 @@ else()
 endif()
 
 include(cmake/apply_patches.cmake)
+
+prepare_patched_src_tree(
+    pico-fido
+    "${CMAKE_CURRENT_LIST_DIR}/pico-fido/src"
+    "${CMAKE_CURRENT_LIST_DIR}/patches/pico-fido"
+    PATCHED_FIDO_SRC
+)
 
 set(_ORIG_SDK_SRC "${CMAKE_CURRENT_LIST_DIR}/pico-keys-sdk/src")
 prepare_patched_src_tree(
@@ -101,6 +111,13 @@ prepare_patched_src_tree(
 )
 
 include(pico-keys-sdk/picokeys_sdk_import.cmake)
+
+# Use FIDO's heap-backed ML-DSA configuration for both applets.
+include_directories("${CMAKE_CURRENT_LIST_DIR}/pico-keys-sdk/config")
+foreach(MLDSA_LEVEL 44 65 87)
+    target_compile_definitions(mldsa${MLDSA_LEVEL} PRIVATE
+        "MLD_CONFIG_FILE=\"${PATCHED_FIDO_SRC}/fido/mldsa_native_config.h\"")
+endforeach()
 string(REPLACE "${_ORIG_SDK_SRC}" "${PATCHED_SDK_SRC}" PICOKEYS_SOURCES "${PICOKEYS_SOURCES}")
 
 get_target_property(_sdk_srcs picokeys_sdk INTERFACE_SOURCES)
@@ -115,26 +132,26 @@ if(_sdk_incs)
     set_target_properties(picokeys_sdk PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${_sdk_incs}")
 endif()
 SET_BUILD_NUMBER("${CMAKE_CURRENT_LIST_DIR}/pico-fido")
-SET_VERSION(ver_major ver_minor "${CMAKE_CURRENT_LIST_DIR}/pico-fido/src/fido/version.h")
+SET_VERSION(ver_major ver_minor "${PATCHED_FIDO_SRC}/fido/version.h")
 
 file(GLOB FIDO_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_LIST_DIR}/pico-fido/src/fido/*.c"
+    "${PATCHED_FIDO_SRC}/fido/*.c"
 )
 list(REMOVE_ITEM FIDO_SOURCES
-    "${CMAKE_CURRENT_LIST_DIR}/pico-fido/src/fido/files.c"
-    "${CMAKE_CURRENT_LIST_DIR}/pico-fido/src/fido/management.c"
-    "${CMAKE_CURRENT_LIST_DIR}/pico-fido/src/fido/defs.c"
+    "${PATCHED_FIDO_SRC}/fido/files.c"
+    "${PATCHED_FIDO_SRC}/fido/management.c"
+    "${PATCHED_FIDO_SRC}/fido/defs.c"
 )
 if(NOT ENABLE_OATH_APP)
     list(REMOVE_ITEM FIDO_SOURCES
-        "${CMAKE_CURRENT_LIST_DIR}/pico-fido/src/fido/oath_container.c"
-        "${CMAKE_CURRENT_LIST_DIR}/pico-fido/src/fido/oath.c"
+        "${PATCHED_FIDO_SRC}/fido/oath_container.c"
+        "${PATCHED_FIDO_SRC}/fido/oath.c"
     )
 endif()
 if(NOT ENABLE_OTP_APP)
     list(REMOVE_ITEM FIDO_SOURCES
-        "${CMAKE_CURRENT_LIST_DIR}/pico-fido/src/fido/otp_container.c"
-        "${CMAKE_CURRENT_LIST_DIR}/pico-fido/src/fido/otp.c"
+        "${PATCHED_FIDO_SRC}/fido/otp_container.c"
+        "${PATCHED_FIDO_SRC}/fido/otp.c"
     )
 endif()
 
@@ -157,7 +174,7 @@ set(GLUE_SOURCES
 # Isolate per-module headers (version.h, object_provider.h) via source-level
 # include directories while keeping unified src/ (files.h, management.h) first.
 set_source_files_properties(${FIDO_SOURCES} ${GLUE_SOURCES} PROPERTIES
-    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/pico-fido/src/fido"
+    INCLUDE_DIRECTORIES "${PATCHED_FIDO_SRC}/fido"
 )
 set_source_files_properties(${OPENPGP_SOURCES} PROPERTIES
     INCLUDE_DIRECTORIES "${PATCHED_OPENPGP_SRC}/openpgp;${PATCHED_OPENPGP_SRC}/piv"

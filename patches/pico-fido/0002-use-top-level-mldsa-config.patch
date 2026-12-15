@@ -1,0 +1,7 @@
+diff --git a/src/fido/mldsa_native_config.h b/src/fido/mldsa_native_config.h
+--- a/src/fido/mldsa_native_config.h
++++ b/src/fido/mldsa_native_config.h
+@@ -10,2 +10,2 @@
+-#include "../../pico-keys-sdk/config/mldsa/mldsa_native_config.h"
++#include <mldsa/mldsa_native_config.h>
+ #include <stdlib.h>

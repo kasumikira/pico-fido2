@@ -1,0 +1,297 @@
+diff --git a/src/fido/cbor_client_pin.c b/src/fido/cbor_client_pin.c
+index 63c9b6c..9f2887d 100644
+--- a/src/fido/cbor_client_pin.c
++++ b/src/fido/cbor_client_pin.c
+@@ -126,8 +126,8 @@ void clearUserVerifiedFlag(void) {
+ }
+
+ void clearPinUvAuthTokenPermissionsExceptLbw(void) {
+-    if (paut.in_use == true && paut.permissions != CTAP_PERMISSION_LBW) {
+-        paut.permissions = CTAP_PERMISSION_LBW;
++    if (paut.in_use == true && (paut.permissions & ~CTAP_PERMISSION_LBW) != 0) {
++        paut.permissions &= CTAP_PERMISSION_LBW;
+         fido_object_authorization_session_invalidate();
+     }
+ }
+@@ -144,7 +144,7 @@ static void stopUsingPinUvAuthToken(void) {
+     paut.user_present = paut.user_verified = false;
+     user_present_time_limit = 0;
+     if (token_active) {
+-        fido_object_authorization_session_invalidate();
++        resetPinUvAuthToken();
+     }
+ }
+
+@@ -229,6 +229,7 @@ static void resetAuthToken(bool persistent) {
+     uint8_t t[32];
+     random_fill_buffer(BYTE_ARRAY(t, sizeof(t)));
+     file_put_data(ef, CONST_BYTE_ARRAY(t, sizeof(t)));
++    mbedtls_platform_zeroize(t, sizeof(t));
+     flash_commit();
+ }
+
+@@ -295,6 +296,23 @@ int verify(uint8_t protocol, const uint8_t *key, const uint8_t *data, uint16_t l
+     return -1;
+ }
+
++int verify_paut(uint8_t protocol, const uint8_t *data, uint16_t len, uint8_t *sign, size_t sign_len) {
++    size_t expected_sign_len;
++    if (protocol == 1) {
++        expected_sign_len = 16;
++    }
++    else if (protocol == 2) {
++        expected_sign_len = 32;
++    }
++    else {
++        return -1;
++    }
++    if (paut.in_use == false || paut.data == NULL || paut.len != 32 || sign == NULL || sign_len != expected_sign_len || (data == NULL && len != 0)) {
++        return -1;
++    }
++    return verify(protocol, paut.data, data, len, sign);
++}
++
+ int verify_hmac_secret(uint8_t protocol, const uint8_t *key, const uint8_t *data, uint16_t len, const uint8_t *sign, uint16_t sign_len) {
+     uint8_t hmac[32];
+     uint16_t expected_len;
+diff --git a/src/fido/cbor_config.c b/src/fido/cbor_config.c
+index cdf476e..38e5e36 100644
+--- a/src/fido/cbor_config.c
++++ b/src/fido/cbor_config.c
+@@ -179,7 +179,7 @@ int cbor_config(const uint8_t *data, size_t len) {
+     verify_payload[32] = 0x0d;
+     verify_payload[33] = (uint8_t)subcommand;
+     memcpy(verify_payload + 34, raw_subpara, raw_subpara_len);
+-    error = verify((uint8_t)pinUvAuthProtocol, paut.data, verify_payload, (uint16_t)(32 + 1 + 1 + raw_subpara_len), pinUvAuthParam.data);
++    error = verify_paut((uint8_t)pinUvAuthProtocol, verify_payload, (uint16_t)(32 + 1 + 1 + raw_subpara_len), pinUvAuthParam.data, pinUvAuthParam.len);
+     free(verify_payload);
+     if (error != CborNoError) {
+         CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+diff --git a/src/fido/cbor_cred_mgmt.c b/src/fido/cbor_cred_mgmt.c
+index fe69806..c263c20 100644
+--- a/src/fido/cbor_cred_mgmt.c
++++ b/src/fido/cbor_cred_mgmt.c
+@@ -70,7 +70,7 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
+     CborEncoder encoder, mapEncoder, mapEncoder2;
+     uint8_t *raw_subpara = NULL;
+     size_t raw_subpara_len = 0;
+-    bool asserted = false, is_preview = *(data - 1) == 0x41, pinUvAuthProtocol_present = false; // Backwards compatibility
++    bool asserted = false, pinUvAuthProtocol_present = false;
+
+     CBOR_CHECK(cbor_parser_init(data, len, 0, &parser, &map));
+     uint64_t val_c = 1;
+@@ -156,6 +156,9 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
+         if (pinUvAuthProtocol_present == false) {
+             CBOR_ERROR(CTAP2_ERR_MISSING_PARAMETER);
+         }
++        if (pinUvAuthParam.len != (pinUvAuthProtocol == 1 ? 16u : 32u)) {
++            CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
++        }
+     }
+
+     cbor_encoder_init(&encoder, ctap_resp->init.data + 1, CTAP_MAX_CBOR_PAYLOAD, 0);
+@@ -166,11 +169,10 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
+             }
+         }
+         else {
+-            if (verify((uint8_t)pinUvAuthProtocol, paut.data, (const uint8_t *) "\x01", 1, pinUvAuthParam.data) != CborNoError) {
++            if (verify_paut((uint8_t)pinUvAuthProtocol, (const uint8_t *) "\x01", 1, pinUvAuthParam.data, pinUvAuthParam.len) != CborNoError) {
+                 CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+             }
+-            if (is_preview == false &&
+-                (!(paut.permissions & CTAP_PERMISSION_CM) || paut.has_rp_id == true)) {
++            if (!(paut.permissions & CTAP_PERMISSION_CM) || paut.has_rp_id == true) {
+                 CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+             }
+         }
+@@ -194,10 +196,10 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
+                 }
+             }
+             else {
+-                if (verify((uint8_t)pinUvAuthProtocol, paut.data, (const uint8_t *) "\x02", 1, pinUvAuthParam.data) != CborNoError) {
++                if (verify_paut((uint8_t)pinUvAuthProtocol, (const uint8_t *) "\x02", 1, pinUvAuthParam.data, pinUvAuthParam.len) != CborNoError) {
+                     CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+                 }
+-                if (is_preview == false && (!(paut.permissions & CTAP_PERMISSION_CM) || paut.has_rp_id == true)) {
++                if (!(paut.permissions & CTAP_PERMISSION_CM) || paut.has_rp_id == true) {
+                     CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+                 }
+             }
+@@ -258,12 +260,11 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
+                 }
+             }
+             else {
+-                if (verify((uint8_t)pinUvAuthProtocol, paut.data, raw_subpara - 1, (uint16_t)(raw_subpara_len + 1), pinUvAuthParam.data) != CborNoError) {
++                if (verify_paut((uint8_t)pinUvAuthProtocol, raw_subpara - 1, (uint16_t)(raw_subpara_len + 1), pinUvAuthParam.data, pinUvAuthParam.len) != CborNoError) {
+                     CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+                 }
+-                if (is_preview == false &&
+-                    (!(paut.permissions & CTAP_PERMISSION_CM) ||
+-                    (paut.has_rp_id == true && memcmp(paut.rp_id_hash, rpIdHash.data, RP_ID_HASH_LEN) != 0))) {
++                if (!(paut.permissions & CTAP_PERMISSION_CM) ||
++                    (paut.has_rp_id == true && mbedtls_ct_memcmp(paut.rp_id_hash, rpIdHash.data, RP_ID_HASH_LEN) != 0)) {
+                     CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+                 }
+             }
+@@ -454,10 +455,10 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
+             CBOR_ERROR(CTAP2_ERR_MISSING_PARAMETER);
+         }
+         *(raw_subpara - 1) = 0x06;
+-        if (verify((uint8_t)pinUvAuthProtocol, paut.data, raw_subpara - 1, (uint16_t)(raw_subpara_len + 1), pinUvAuthParam.data) != CborNoError) {
++        if (verify_paut((uint8_t)pinUvAuthProtocol, raw_subpara - 1, (uint16_t)(raw_subpara_len + 1), pinUvAuthParam.data, pinUvAuthParam.len) != CborNoError) {
+             CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+         }
+-        if (is_preview == false && (!(paut.permissions & CTAP_PERMISSION_CM) || (paut.has_rp_id == true && memcmp(paut.rp_id_hash, rpIdHash.data, RP_ID_HASH_LEN) != 0))) {
++        if (!(paut.permissions & CTAP_PERMISSION_CM) || (paut.has_rp_id == true && rpIdHash.present == true && mbedtls_ct_memcmp(paut.rp_id_hash, rpIdHash.data, RP_ID_HASH_LEN) != 0)) {
+             CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+         }
+         for (int i = 0; i < MAX_RESIDENT_CREDENTIALS; i++) {
+@@ -468,7 +469,7 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
+                 if (credential_resident_rp_id_hash(ef, rp_id_hash) != PICOKEYS_OK) {
+                     CBOR_ERROR(CTAP2_ERR_NOT_ALLOWED);
+                 }
+-                if (is_preview == false && paut.has_rp_id == true && mbedtls_ct_memcmp(paut.rp_id_hash, rp_id_hash, RP_ID_HASH_LEN) != 0) {
++                if (paut.has_rp_id == true && mbedtls_ct_memcmp(paut.rp_id_hash, rp_id_hash, RP_ID_HASH_LEN) != 0) {
+                     CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+                 }
+                 if (credential_resident_delete(ef) != PICOKEYS_OK) {
+@@ -485,17 +486,17 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
+                 goto err; //no error
+             }
+         }
+-        CBOR_ERROR(paut.has_rp_id && is_preview == false ? CTAP2_ERR_PIN_AUTH_INVALID : CTAP2_ERR_NO_CREDENTIALS);
++        CBOR_ERROR(paut.has_rp_id ? CTAP2_ERR_PIN_AUTH_INVALID : CTAP2_ERR_NO_CREDENTIALS);
+     }
+     else if (subcommand == 0x07) {
+         if (credentialId.id.present == false || user.id.present == false) {
+             CBOR_ERROR(CTAP2_ERR_MISSING_PARAMETER);
+         }
+         *(raw_subpara - 1) = 0x07;
+-        if (verify((uint8_t)pinUvAuthProtocol, paut.data, raw_subpara - 1, (uint16_t)(raw_subpara_len + 1), pinUvAuthParam.data) != CborNoError) {
++        if (verify_paut((uint8_t)pinUvAuthProtocol, raw_subpara - 1, (uint16_t)(raw_subpara_len + 1), pinUvAuthParam.data, pinUvAuthParam.len) != CborNoError) {
+             CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+         }
+-        if (is_preview == false && (!(paut.permissions & CTAP_PERMISSION_CM) || (paut.has_rp_id == true && memcmp(paut.rp_id_hash, rpIdHash.data, RP_ID_HASH_LEN) != 0))) {
++        if (!(paut.permissions & CTAP_PERMISSION_CM) || (paut.has_rp_id == true && rpIdHash.present == true && mbedtls_ct_memcmp(paut.rp_id_hash, rpIdHash.data, RP_ID_HASH_LEN) != 0)) {
+             CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+         }
+         for (int i = 0; i < MAX_RESIDENT_CREDENTIALS; i++) {
+@@ -506,7 +507,7 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
+                 if (credential_resident_rp_id_hash(ef, rp_id_hash) != PICOKEYS_OK || credential_load_resident(ef, rp_id_hash, &cred) != 0) {
+                     CBOR_ERROR(CTAP2_ERR_NOT_ALLOWED);
+                 }
+-                if (is_preview == false && paut.has_rp_id == true && mbedtls_ct_memcmp(paut.rp_id_hash, rp_id_hash, RP_ID_HASH_LEN) != 0) {
++                if (paut.has_rp_id == true && mbedtls_ct_memcmp(paut.rp_id_hash, rp_id_hash, RP_ID_HASH_LEN) != 0) {
+                     credential_free(&cred);
+                     CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+                 }
+@@ -532,7 +533,7 @@ int cbor_cred_mgmt(const uint8_t *data, size_t len) {
+                 goto err; //no error
+             }
+         }
+-        CBOR_ERROR(paut.has_rp_id && is_preview == false ? CTAP2_ERR_PIN_AUTH_INVALID : CTAP2_ERR_NO_CREDENTIALS);
++        CBOR_ERROR(paut.has_rp_id ? CTAP2_ERR_PIN_AUTH_INVALID : CTAP2_ERR_NO_CREDENTIALS);
+     }
+     else {
+         CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
+diff --git a/src/fido/cbor_get_assertion.c b/src/fido/cbor_get_assertion.c
+index 2467873..fa3cae0 100644
+--- a/src/fido/cbor_get_assertion.c
++++ b/src/fido/cbor_get_assertion.c
+@@ -330,7 +330,7 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
+         }
+
+         if (pinUvAuthParam.present == true) { //6.1
+-            int ret = verify((uint8_t)pinUvAuthProtocol, paut.data, clientDataHash.data, (uint16_t)clientDataHash.len, pinUvAuthParam.data);
++            int ret = verify_paut((uint8_t)pinUvAuthProtocol, clientDataHash.data, (uint16_t)clientDataHash.len, pinUvAuthParam.data, pinUvAuthParam.len);
+             if (ret != CborNoError) {
+                 CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+             }
+diff --git a/src/fido/cbor_large_blobs.c b/src/fido/cbor_large_blobs.c
+index e5ce2e5..5812832 100644
+--- a/src/fido/cbor_large_blobs.c
++++ b/src/fido/cbor_large_blobs.c
+@@ -160,7 +160,7 @@ int cbor_large_blobs(const uint8_t *data, size_t len) {
+             verify_data[32] = 0x0C;
+             put_uint32_le((uint32_t)offset, verify_data + 34);
+             mbedtls_sha256(set.data, set.len, verify_data + 38, 0);
+-            if (verify((uint8_t)pinUvAuthProtocol, paut.data, verify_data, (uint16_t)sizeof(verify_data), pinUvAuthParam.data) != 0) {
++            if (verify_paut((uint8_t)pinUvAuthProtocol, verify_data, (uint16_t)sizeof(verify_data), pinUvAuthParam.data, pinUvAuthParam.len) != 0) {
+                 CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+             }
+             if (!(paut.permissions & CTAP_PERMISSION_LBW)) {
+diff --git a/src/fido/cbor_make_credential.c b/src/fido/cbor_make_credential.c
+index 589acf4..b71a8ae 100644
+--- a/src/fido/cbor_make_credential.c
++++ b/src/fido/cbor_make_credential.c
+@@ -448,7 +448,7 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
+     }
+     if (!((get_opts() & FIDO2_OPT_MCUV_NOTRQD) && options.rk != ptrue && options.uv != ptrue && pinUvAuthParam.present == false)) { //10.1
+         if (pinUvAuthParam.present == true) { //11.1
+-            int ret = verify((uint8_t)pinUvAuthProtocol, paut.data, clientDataHash.data, (uint16_t)clientDataHash.len, pinUvAuthParam.data);
++            int ret = verify_paut((uint8_t)pinUvAuthProtocol, clientDataHash.data, (uint16_t)clientDataHash.len, pinUvAuthParam.data, pinUvAuthParam.len);
+             if (ret != CborNoError) {
+                 CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+             }
+@@ -543,6 +543,14 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
+ #endif
+             }
+         }
++        else if (!(flags & FIDO2_AUT_FLAG_UP)) { // 14.2
++            if (check_user_presence() == false) {
++                CBOR_ERROR(CTAP2_ERR_OPERATION_DENIED);
++            }
++#ifndef ENABLE_EMULATION
++            button_pressed = phy_data.up_btn != 0;
++#endif
++        }
+         flags |= FIDO2_AUT_FLAG_UP;
+         clearUserPresentFlag();
+         clearUserVerifiedFlag();
+diff --git a/src/fido/cbor_vendor.c b/src/fido/cbor_vendor.c
+index ea75d67..9adb5bb 100644
+--- a/src/fido/cbor_vendor.c
++++ b/src/fido/cbor_vendor.c
+@@ -174,7 +174,7 @@ static int cbor_vendor_generic(uint8_t cmd, const uint8_t *data, size_t len) {
+                 if (pinUvAuthParam.present == false) {
+                     CBOR_ERROR(CTAP2_ERR_PUAT_REQUIRED);
+                 }
+-                if ((pinUvAuthProtocol != 1 && pinUvAuthProtocol != 2) || pinUvAuthParam.len != (pinUvAuthProtocol == 1 ? 16u : 32u) || raw_vendor_params == NULL || raw_vendor_params_len > CTAP_MAX_CBOR_PAYLOAD - 34u || paut.in_use == false || paut.data == NULL || paut.len != 32) {
++                if ((pinUvAuthProtocol != 1 && pinUvAuthProtocol != 2) || pinUvAuthParam.len != (pinUvAuthProtocol == 1 ? 16u : 32u) || raw_vendor_params == NULL || raw_vendor_params_len > CTAP_MAX_CBOR_PAYLOAD - 34u) {
+                     CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+                 }
+                 uint8_t *payload = calloc(1, 34u + raw_vendor_params_len);
+@@ -185,7 +185,7 @@ static int cbor_vendor_generic(uint8_t cmd, const uint8_t *data, size_t len) {
+                 payload[32] = 0x0d;
+                 payload[33] = (uint8_t)vendorCmd;
+                 memcpy(payload + 34, raw_vendor_params, raw_vendor_params_len);
+-                int auth_ret = verify((uint8_t)pinUvAuthProtocol, paut.data, payload, (uint16_t)(34u + raw_vendor_params_len), pinUvAuthParam.data);
++                int auth_ret = verify_paut((uint8_t)pinUvAuthProtocol, payload, (uint16_t)(34u + raw_vendor_params_len), pinUvAuthParam.data, pinUvAuthParam.len);
+                 free(payload);
+                 if (auth_ret != 0 || !(paut.permissions & CTAP_PERMISSION_ACFG)) {
+                     CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
+diff --git a/src/fido/fido.h b/src/fido/fido.h
+index 100e07a..0f5916d 100644
+--- a/src/fido/fido.h
++++ b/src/fido/fido.h
+@@ -162,6 +162,7 @@ extern pinUvAuthToken_t paut;
+ extern persistentPinUvAuthToken_t ppaut;
+
+ extern int verify(uint8_t protocol, const uint8_t *key, const uint8_t *data, uint16_t len, uint8_t *sign);
++extern int verify_paut(uint8_t protocol, const uint8_t *data, uint16_t len, uint8_t *sign, size_t sign_len);
+ extern int verify_hmac_secret(uint8_t protocol, const uint8_t *key, const uint8_t *data, uint16_t len, const uint8_t *sign, uint16_t sign_len);
+
+ extern uint8_t session_pin[32];
+diff --git a/src/fido/fido_vault.c b/src/fido/fido_vault.c
+index 8b08f67..22e02b2 100644
+--- a/src/fido/fido_vault.c
++++ b/src/fido/fido_vault.c
+@@ -79,7 +79,7 @@ static int vault_pin_auth(uint8_t protocol, const CborByteString *auth, const ui
+     if (raw_params_len) {
+         memcpy(payload + 34, raw_params, raw_params_len);
+     }
+-    int ret = verify(protocol, paut.data, payload, (uint16_t)(34u + raw_params_len), auth->data);
++    int ret = verify_paut(protocol, payload, (uint16_t)(34u + raw_params_len), auth->data, auth->len);
+     free(payload);
+     if (ret != 0 || !(paut.permissions & CTAP_PERMISSION_ACFG)) {
+         log_errstr("vault auth: verification or permission check failed ret=%d permissions=0x%02x required=0x%02x", ret, paut.permissions, CTAP_PERMISSION_ACFG);

@@ -42,10 +42,10 @@ diff --git a/src/fs/phy.h b/src/fs/phy.h
 index dc0f839..5b52169 100644
 --- a/src/fs/phy.h
 +++ b/src/fs/phy.h
-@@ -31,6 +31,7 @@
- #define PHY_ENABLED_CURVES 0xA
+@@ -32,6 +32,7 @@
  #define PHY_ENABLED_USB_ITF 0xB
  #define PHY_LED_DRIVER  0xC
+ #define PHY_ENABLED_CURVES 0xD
 +#define PHY_USB_MANUFACTURER 0xF
  
  #define PHY_OPT_WCID    0x1
